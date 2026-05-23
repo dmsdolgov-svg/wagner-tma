@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Uncle Zhenya Sim: Mini Broken Arrow</title>
+    <style>
+        body {
+            background-color: #1a1a1a;
+            color: #fff;
+            font-family: 'Courier New', monospace;
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #game-container {
+            width: 800px;
+            background: #2b2b2b;
+            border: 4px solid #444;
+            border-radius: 8px;
+            padding: 15px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        h2 { text-align: center; color: #ffcc00; margin-top: 0; }
+        
+        /* Стили карты */
+        #map-canvas {
+            background: #333b33;
+            border: 2px solid #556b2f;
+            display: block;
+            margin: 0 auto;
+        }
+
+        /* Панель статуса и интерфейс */
+        .status-bar {
+            display: flex;
+            justify-content: space-between;
+            background: #111;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .status-item span { color: #00ff00; font-weight: bold; }
+
+        /* Лог ТГ-каналов */
+        #tg-feed {
+            height: 120px;
+            background: #182533;
+            border-left: 4px solid #2481cc;
+            padding: 10px;
+            overflow-y: auto;
+            margin-bottom: 15px;
+            font-size: 13px;
+            border-radius: 4px;
+        }
+        .msg { margin-bottom: 8px; }
+        .msg-author { font-weight: bold; color: #5288c1; }
+
+        /* Кнопки управления */
+        .controls {
+            display: flex;
+            justify-content: space-around;
+            gap: 10px;
+        }
+        button {
+            flex: 1;
+            background: #444;
+            color: #fff;
+            border: 2px solid #666;
+            padding: 12px;
+            cursor: pointer;
+            font-weight: bold;
+            font-family: inherit;
+            transition: 0.2s;
+        }
+        button:hover { background: #555; border-color: #ffcc00; }
+        button:disabled { background: #222; color: #555; border-color: #333; cursor: not-allowed; }
+        button.active-order { background: #8b0000; border-color: #ff0000; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h2>ДЯДЯ ЖЕНЯ: МАРШ СПРАВЕДЛИВОСТИ (MINI RTS)</h2>
+    
+    <!-- Сводка отряда Жени -->
+    <div class="status-bar">
+        <div class="status-item">Бойцы: <span id="stat-count">150</span></div>
+        <div class="status-item">Боеприпасы (БК): <span id="stat-ammo">100%</span></div>
+        <div class="status-item">Топливо: <span id="stat-fuel">100%</span></div>
+        <div class="status-item">Позиция: <span id="stat-pos">База</span></div>
+        <div class="status-item">Режим: <span id="stat-state" style="color:#ffcc00">Марш</span></div>
+    </div>
+
+    <!-- Игровой холст (Карта) -->
+    <canvas id="map-canvas" width="760" height="300"></canvas>
+
+    <!-- Имитация Телеграм-кружочков и уведомлений -->
+    <p style="margin: 10px 0 5px 0; font-size: 12px; color: #aaa;">Перехват ТГ-каналов:</p>
+    <div id="tg-feed"></div>
+
+    <!-- Панель тактических приказов в стиле Broken Arrow -->
+    <div class="controls">
+        <button id="btn-march" onclick="setOrder('marching')">МАРШ НА МОСКВУ</button>
+        <button id="btn-digin" onclick="setOrder('defending')">ОКОПАТЬСЯ</button>
+        <button id="btn-rearm" onclick="setOrder('rearming')">ЗАПРОСИТЬ БК</button>
+    </div>
+</div>
+
+<script>
+// ==========================================
+// 1. ГЕОГРАФИЯ КАРТЫ (Путевые точки / Nodes)
+// ==========================================
+const mapNodes = {
+    "Base":     { x: 50,  y: 250, name: "Лагерь ЛНР" },
+    "Rostov":   { x: 180, y: 220, name: "Ростов-на-Дону" },
+    "Voronezh": { x: 380, y: 160, name: "Воронеж" },
+    "Tula":     { x: 580, y: 100, name: "Тула" },
+    "Moscow":   { x: 700, y: 50,  name: "Москва" }
+};
+
+// Порядок движения по шоссе
+const route = ["Base", "Rostov", "Voronezh", "Tula", "Moscow"];
+
+// ==========================================
+// 2. ОБЪЕКТ ОТРЯДА ЖЕНИ (State Machine)
+// ==========================================
+const wagnerUnit = {
+    count: 150,
+    ammo: 100,
+    fuel: 100,
+    currentState: "marching", // marching, defending, fighting, rearming, out_of_fuel
+    routeIndex: 0,
+    x: mapNodes["Base"].x,
+    y: mapNodes["Base"].y,
+    speed: 1.5,
+
+    update() {
+        // Логика стейт-машины без бесконечных if-elif
+        const states = {
+            marching: () => {
+                if (this.fuel <= 0) {
+                    this.changeState("out_of_fuel");
+                    return;
+                }
+                
+                let targetNode = mapNodes[route[this.routeIndex + 1]];
+                if (!targetNode) {
+                    this.changeState("victory");
+                    return;
+                }
+
+                // Движение к следующей точке
+                let dx = targetNode.x - this.x;
+                let dy = targetNode.y - this.y;
+                let distance = Math.sqrt(dx*dx + dy*dy);
+
+                if (distance > this.speed) {
+                    this.x += (dx / distance) * this.speed;
+                    this.y += (dy / distance) * this.speed;
+                    this.fuel -= 0.05; // Тратим топливо в пути
+                } else {
+                    // Прибыли в точку
+                    this.x = targetNode.x;
+                    this.y = targetNode.y;
+                    this.routeIndex++;
+                    triggerEvent("NODE_REACHED", route[this.routeIndex]);
+                }
+            },
+            defending: () => {
+                // Юнит стоит на месте, окопан, тратит минимум ресурсов
+                this.fuel = Math.max(0, this.fuel - 0.005);
+            },
+            fighting: () => {
+                // Идет бой, активно горит БК
+                this.ammo = Math.max(0, this.ammo - 0.4);
+                if (this.ammo <= 0) {
+                    this.changeState("out_of_ammo");
+                }
+            },
+            rearming: () => {
+                // Стоим, ждем подвоза ящиков
+                this.ammo = Math.min(100, this.ammo + 1);
+                if (this.ammo >= 100) {
+                    logTelegram("Дядя Женя", "БК подвезли! Продолжаем движение!");
+                    this.changeState("marching");
+                }
+            },
+            out_of_fuel: () => {},
+            out_of_ammo: () => {},
+            victory: () => {}
+        };
+
+        if (states[this.currentState]) states[this.currentState]();
+    },
+
+    changeState(newState) {
+        this.currentState = newState;
+        triggerEvent("STATE_CHANGED", newState);
+    }
+};
+
+// ==========================================
+// 3. СИСТЕМА СОБЫТИЙ И РЕАКЦИЙ (Шоу, Гера, Кадыров)
+// ==========================================
+const CharacterReactions = {
+    shoigu: {
+        onEvent(eventType, data) {
+            if (eventType === "NODE_REACHED" && data === "Rostov") {
+                return "Они заблокировали штаб ЮВО! Объявить план Перехват! Срочно!";
+            }
+            if (eventType === "NODE_REACHED" && data === "Voronezh") {
+                return "Поднять авиацию! Взорвать мосты через Дон! Не дайте им пройти!";
+            }
+            if (eventType === "STATE_CHANGED" && data === "defending") {
+                return "Они остановились? Ага! Стянуть резервные полки, окружить их!";
+            }
+        }
+    },
+    kadyrov: {
+        onEvent(eventType, data) {
+            if (eventType === "NODE_REACHED" && data === "Voronezh") {
+                wagnerUnit.changeState("fighting"); // Принудительно втягиваем в бой
+                return "Наши бойцы уже выдвинулись на перекрестки под Воронеж. Ахмат Сила, сейчас разберемся!";
+            }
+        }
+    },
+    lukashenko: {
+        onEvent(eventType, data) {
+            if (eventType === "NODE_REACHED" && data === "Tula") {
+                return "Женичка, останови колонну! Я с Шойгу созвонился, мы всё уладим, картошки начистим, тормози!";
+            }
+        }
+    }
+};
+
+function triggerEvent(eventType, data) {
+    Object.keys(CharacterReactions).forEach(char => {
+        const msg = CharacterReactions[char].onEvent(eventType, data);
+        if (msg) {
+            let name = char === "shoigu" ? "Кужугетович" : char === "kadyrov" ? "Рамзан" : "Григорьевич";
+            logTelegram(name, msg);
+        }
+    });
+}
+
+// ==========================================
+// 4. ДВИЖОК ОТРИСОВКИ (Canvas PIXEL-STYLE)
+// ==========================================
+const canvas = document.getElementById("map-canvas");
+const ctx = canvas.getContext("22d");
+
+function drawGame() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Рисуем трассу М-4
+    ctx.strokeStyle = "#555";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    route.forEach((nodeName, index) => {
+        if (index === 0) ctx.moveTo(mapNodes[nodeName].x, mapNodes[nodeName].y);
+        else ctx.lineTo(mapNodes[nodeName].x, mapNodes[nodeName].y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Рисуем города/точки
+    Object.keys(mapNodes).forEach(key => {
+        let node = mapNodes[key];
+        ctx.fillStyle = "#ffcc00";
+        ctx.fillRect(node.x - 6, node.y - 6, 12, 12); // Пиксельные квадраты вместо кругов
+        
+        ctx.fillStyle = "#aaa";
+        ctx.font = "10px monospace";
+        ctx.fillText(node.name, node.x - 20, node.y - 12);
+    });
+
+    // Рисуем отряд Жени (Иконка ЧВК)
+    ctx.fillStyle = wagnerUnit.currentState === "fighting" ? "#ff0000" : "#00ff00";
+    ctx.fillRect(wagnerUnit.x - 8, wagnerUnit.y - 8, 16, 16);
+    
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 10px monospace";
+    ctx.fillText("ЖЕНЯ", wagnerUnit.x - 12, wagnerUnit.y + 20);
+}
+
+// ==========================================
+// 5. ИНТЕРФЕЙС И ЛОГИКА ОБНОВЛЕНИЯ
+// ==========================================
+function updateUI() {
+    document.getElementById("stat-count").innerText = wagnerUnit.count;
+    document.getElementById("stat-ammo").innerText = Math.floor(wagnerUnit.ammo) + "%";
+    document.getElementById("stat-fuel").innerText = Math.floor(wagnerUnit.fuel) + "%";
+    document.getElementById("stat-pos").innerText = route[wagnerUnit.routeIndex];
+    
+    const stateNames = {
+        marching: "Марш", defending: "Оборона", fighting: "БОЙ!", 
+        rearming: "Снабжение", out_of_fuel: "НЕТ ТОПЛИВА", out_of_ammo: "НЕТ БК!", victory: "МОСКВА НАША!"
+    };
+    document.getElementById("stat-state").innerText = stateNames[wagnerUnit.currentState];
+
+    // Подсветка активных кнопок приказов
+    document.getElementById("btn-march").className = wagnerUnit.currentState === 'marching' ? 'active-order' : '';
+    document.getElementById("btn-digin").className = wagnerUnit.currentState === 'defending' ? 'active-order' : '';
+    document.getElementById("btn-rearm").className = wagnerUnit.currentState === 'rearming' ? 'active-order' : '';
+
+    // Блокировка управления при бое
+    if (wagnerUnit.currentState === "fighting") {
+        document.getElementById("btn-march").disabled = true;
+        document.getElementById("btn-digin").disabled = true;
+    } else {
+        document.getElementById("btn-march").disabled = false;
+        document.getElementById("btn-digin").disabled = false;
+    }
+}
+
+function setOrder(order) {
+    if (wagnerUnit.currentState === "fighting" && order !== "fighting") return;
+    wagnerUnit.changeState(order);
+}
+
+function logTelegram(author, text) {
+    const feed = document.getElementById("tg-feed");
+    const msg = document.createElement("div");
+    msg.className = "msg";
+    msg.innerHTML = `<span class="msg-author">[${author} LIVE]:</span> ${text}`;
+    feed.appendChild(msg);
+    feed.scrollTop = feed.scrollHeight;
+}
+
+function triggerRandomCombat() {
+    // Если мы маршируем и находимся между городами, Шойгу может устроить засаду
+    if (wagnerUnit.currentState === "marching" && Math.random() < 0.15 && wagnerUnit.routeIndex > 0) {
+        logTelegram("Сводки МО", "Внимание! Обнаружена колонна! Применяем артиллерию!");
+        wagnerUnit.changeState("fighting");
+    }
+}
+
+// Главный цикл игры (Game Loop)
+function gameLoop() {
+    wagnerUnit.update();
+    
+    if (wagnerUnit.currentState === "fighting") {
+        // Логика симуляции боя: теряем по чуть-чуть бойцов
+        if (Math.random() < 0.05) wagnerUnit.count = Math.max(0, wagnerUnit.count - 1);
+        
+        // Кнопка выхода из боя: если покликать "Окопаться", то через время бой прекратится
+        if (Math.random() < 0.02 && wagnerUnit.ammo > 10) {
+            logTelegram("Дядя Женя", "Подавили их огневые точки! Прорываемся дальше!");
+            wagnerUnit.changeState("marching");
+        }
+    }
+
+    if (Math.random() < 0.01) triggerRandomCombat();
+
+    drawGame();
+    updateUI();
+
+    if (wagnerUnit.currentState !== "victory") {
+        setTimeout(gameLoop, 50); // Крутим цикл ~20 FPS
+    } else {
+        logTelegram("ФИНАЛ", "Марш Справедливости завершен. Контракты переподписаны!");
+    }
+}
+
+// Стартовое сообщение
+logTelegram("Дядя Женя", "Где снаряды?! Ладно, выдвигаемся из лагерей, включай марш!");
+gameLoop();
+
+</script>
+</body>
+</html>
